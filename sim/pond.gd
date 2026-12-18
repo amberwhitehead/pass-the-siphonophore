@@ -53,32 +53,44 @@ func load_puzzle(puzzle_dict: Dictionary) -> void:
 
 
 func _puzzle_spawn(index: int) -> Vector2:
-	var row := index % 5
-	var col := index / 5
-	return Vector2(-840.0 - col * 85.0, -180.0 + row * 90.0)
+	# Spawn in a clean ring inside the Central Sanctuary around the Grand Socket.
+	var ring := index / 8
+	var slot := index % 8
+	var ang := float(slot) / 8.0 * TAU + 0.4 + float(ring) * 0.35
+	return Vector2.from_angle(ang) * (230.0 + float(ring) * 75.0)
 
 
 func _pick_role() -> String:
-	var thrusters := 0
+	var surges := 0
 	var flares := 0
+	var siphons := 0
 	for p: Dictionary in state.players.values():
-		if p.get("role", Puzzle.ROLE_THRUSTER) == Puzzle.ROLE_FLARE:
+		var r: String = p.get("role", Puzzle.ROLE_SURGE)
+		if r == Puzzle.ROLE_FLARE:
 			flares += 1
+		elif r == Puzzle.ROLE_SIPHON:
+			siphons += 1
 		else:
-			thrusters += 1
-	if thrusters == 0:
-		return Puzzle.ROLE_THRUSTER
+			surges += 1
+	if surges == 0:
+		return Puzzle.ROLE_SURGE
 	if flares == 0:
 		return Puzzle.ROLE_FLARE
-	if flares * 3 <= thrusters:
+	if siphons == 0:
+		return Puzzle.ROLE_SIPHON
+	if flares * 3 <= surges:
 		return Puzzle.ROLE_FLARE
-	return Puzzle.ROLE_THRUSTER
+	if siphons * 3 <= surges:
+		return Puzzle.ROLE_SIPHON
+	return Puzzle.ROLE_SURGE
 
 
 func add_player(id: int, forced_role: String = "") -> void:
 	if id in state.players or id <= 0:
 		return
-	var role := forced_role if forced_role in [Puzzle.ROLE_THRUSTER, Puzzle.ROLE_FLARE] else _pick_role()
+	var valid_roles := [Puzzle.ROLE_SURGE, Puzzle.ROLE_FLARE, Puzzle.ROLE_SIPHON]
+	var role := forced_role if forced_role in valid_roles else _pick_role()
+	var max_l := Puzzle.max_light_for(role)
 	var spawn_pos: Vector2
 	if state.has("puzzle"):
 		spawn_pos = _puzzle_spawn(state.players.size())
@@ -91,6 +103,12 @@ func add_player(id: int, forced_role: String = "") -> void:
 		"vel": Vector2.ZERO,
 		"z": Habitat.MID,
 		"role": role,
+		"light": max_l,
+		"max_light": max_l,
+		"dormant": false,
+		"link_kind": "",
+		"link_target": null,
+		"link_local": Vector2.ZERO,
 		"tail": [],
 		"glow": 0.0,
 		"whistle": 0.0,
@@ -129,7 +147,7 @@ func _input(who: int, cmd: Dictionary, dt: float) -> void:
 	var p: Dictionary = state.players[who]
 	var old: Dictionary = previous[who]
 	var edges := {}
-	for key in ["press", "depth", "flash", "recall"]:
+	for key in ["press", "depth", "flash", "recall", "link", "respawn"]:
 		edges[key] = _count(cmd, key, old.get(key, 0))
 	var dz: int = edges.depth - old.get("depth", 0)
 	p.whistle = maxf(0.0, p.whistle - dt * 1.55)
@@ -140,10 +158,18 @@ func _input(who: int, cmd: Dictionary, dt: float) -> void:
 		for i in p.tail:
 			state.segments[i].z = p.z
 	if edges.flash != old.get("flash", 0):
-		p.pulse = 0.28 if p.get("role", Puzzle.ROLE_THRUSTER) == Puzzle.ROLE_FLARE else 0.23
-		p.ping_pos = p.pos
-		p.ping_age = 0.0
-	var lit: bool = p.pulse > 0.0 or cmd.get("signal_on", false)
+		var is_flare: bool = p.get("role", Puzzle.ROLE_SURGE) == Puzzle.ROLE_FLARE
+		if not state.has("puzzle") or not p.get("dormant", false):
+			p.pulse = 0.28 if is_flare else 0.23
+			p.ping_pos = p.pos
+			p.ping_age = 0.0
+			if state.has("puzzle") and not Puzzle.in_hub(state.puzzle, p.pos):
+				p.light = maxf(0.0, float(p.get("light", 100.0)) - (4.0 if is_flare else 2.0))
+	if state.has("puzzle") and edges.link != old.get("link", 0):
+		Puzzle.toggle_link_or_role(state, who)
+	if state.has("puzzle") and edges.respawn != old.get("respawn", 0):
+		Puzzle.respawn_at_hub(state, who)
+	var lit: bool = (p.pulse > 0.0 or cmd.get("signal_on", false)) and not p.get("dormant", false)
 	p.glow = move_toward(p.glow, 1.0 if lit else 0.0, dt * (13.0 if lit else 6.0))
 	if edges.recall != old.get("recall", 0):
 		segments.whistle(state, who)
@@ -157,7 +183,13 @@ func _input(who: int, cmd: Dictionary, dt: float) -> void:
 	)
 	previous[who] = edges
 
-	p.drive = _vector(cmd, "move", Vector2.ZERO).limit_length(1.0)
+	var raw_drive := _vector(cmd, "move", Vector2.ZERO).limit_length(1.0)
+	if state.has("puzzle"):
+		if p.get("dormant", false):
+			raw_drive *= 0.16
+		elif float(p.get("light", 100.0)) < 25.0:
+			raw_drive *= clampf(float(p.light) / 25.0, 0.45, 1.0)
+	p.drive = raw_drive
 
 
 func step(dt: float, commands: Dictionary) -> void:

@@ -29,12 +29,37 @@ func begin(data_dir: String, puzzle: Dictionary) -> String:
 	_frame_count = 0
 
 	var walls_json: Array = []
-	for w: Vector4 in puzzle.walls:
-		walls_json.append([_r(w.x), _r(w.y), _r(w.z), _r(w.w)])
-	var caps_json: Array = []
-	for c: Vector4 in puzzle.piece.capsules:
-		caps_json.append([_r(c.x), _r(c.y), _r(c.z), _r(c.w)])
-	var goal: Dictionary = puzzle.goal
+	for w in puzzle.walls:
+		if w is Vector4:
+			walls_json.append([_r(w.x), _r(w.y), _r(w.z), _r(w.w), ""])
+		elif w is Dictionary:
+			walls_json.append([_r(w.a.x), _r(w.a.y), _r(w.b.x), _r(w.b.y), String(w.get("gate", ""))])
+	var relics_meta: Array = []
+	for r: Dictionary in puzzle.get("relics", []):
+		var caps: Array = []
+		for c: Vector4 in r.capsules:
+			caps.append([_r(c.x), _r(c.y), _r(c.z), _r(c.w)])
+		relics_meta.append({
+			"id": r.id,
+			"is_grand": bool(r.get("is_grand", false)),
+			"radius": _r(float(r.radius)),
+			"capsules": caps,
+		})
+	var slots_meta: Array = []
+	for sl: Dictionary in puzzle.get("slots", []):
+		slots_meta.append({
+			"id": sl.id,
+			"relic_id": sl.relic_id,
+			"pos": [_r(sl.pos.x), _r(sl.pos.y)],
+			"angle": _r3(float(sl.angle)),
+			"is_grand": bool(sl.get("is_grand", false)),
+		})
+	var sources_meta: Array = []
+	for ls: Dictionary in puzzle.get("light_sources", []):
+		sources_meta.append([String(ls.kind), _r(ls.pos.x), _r(ls.pos.y), _r(float(ls.radius))])
+
+	var b_min: Vector2 = puzzle.get("bounds_min", Puzzle.BOUNDS_MIN)
+	var b_max: Vector2 = puzzle.get("bounds_max", Puzzle.BOUNDS_MAX)
 	var header := {
 		"type": "header",
 		"puzzle_id": pid,
@@ -42,12 +67,13 @@ func begin(data_dir: String, puzzle: Dictionary) -> String:
 		"peak_players": int(puzzle.get("peak_players", 6)),
 		"duration": _r(float(puzzle.get("duration", Puzzle.DEFAULT_DURATION))),
 		"started_unix": int(Time.get_unix_time_from_system()),
-		"bounds": [[Puzzle.BOUNDS_MIN.x, Puzzle.BOUNDS_MIN.y], [Puzzle.BOUNDS_MAX.x, Puzzle.BOUNDS_MAX.y]],
-		"wall_radius": _r(float(puzzle.get("wall_radius", 28.0))),
+		"bounds": [[b_min.x, b_min.y], [b_max.x, b_max.y]],
+		"wall_radius": _r(float(puzzle.get("wall_radius", 32.0))),
 		"walls": walls_json,
-		"capsule_radius": _r(float(puzzle.piece.get("radius", 30.0))),
-		"capsules": caps_json,
-		"goal": [_r(goal.pos.x), _r(goal.pos.y), _r(goal.radius)],
+		"relics": relics_meta,
+		"slots": slots_meta,
+		"light_sources": sources_meta,
+		"goal": [_r(puzzle.goal.pos.x), _r(puzzle.goal.pos.y), _r(float(puzzle.goal.radius))],
 	}
 	_file.store_line(JSON.stringify(header))
 	_file.flush()
@@ -64,17 +90,25 @@ func tick(state: Dictionary, dt: float, force: bool = false) -> void:
 		return
 	_accum = 0.0
 	var puz: Dictionary = state.puzzle
-	var piece: Dictionary = puz.piece
+	var relics_arr: Array = []
+	for r: Dictionary in puz.get("relics", []):
+		relics_arr.append([r.id, _r(r.pos.x), _r(r.pos.y), _r3(float(r.angle)), 1 if r.get("locked", false) else 0])
+	var open_gates: Array = []
+	for gid in puz.get("gates", {}):
+		if puz.gates[gid].get("open", false):
+			open_gates.append(gid)
 	var players_arr: Array = []
 	for id in state.players:
 		var p: Dictionary = state.players[id]
-		var role_int := 1 if p.get("role", Puzzle.ROLE_THRUSTER) == Puzzle.ROLE_FLARE else 0
-		var pinging := 1 if p.get("ping_age", Pond.PING_LIFETIME) < 0.6 else 0
-		players_arr.append([id, _r(p.pos.x), _r(p.pos.y), role_int, _r2(p.glow), pinging])
+		var role: String = p.get("role", Puzzle.ROLE_SURGE)
+		var role_int := 1 if role == Puzzle.ROLE_FLARE else (2 if role == Puzzle.ROLE_SIPHON else 0)
+		var pinging := 1 if float(p.get("ping_age", Pond.PING_LIFETIME)) < 0.6 else 0
+		players_arr.append([id, _r(p.pos.x), _r(p.pos.y), role_int, _r2(float(p.glow)), pinging])
 	var frame := {
 		"type": "frame",
 		"t": _r2(float(puz.elapsed)),
-		"piece": [_r(piece.pos.x), _r(piece.pos.y), _r3(piece.angle), _r2(piece.get("push_energy", 0.0))],
+		"relics": relics_arr,
+		"open_gates": open_gates,
 		"players": players_arr,
 	}
 	_file.store_line(JSON.stringify(frame))

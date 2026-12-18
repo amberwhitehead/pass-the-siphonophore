@@ -213,7 +213,24 @@ func _broadcast_full() -> void:
 
 func _broadcast_delta() -> void:
 	var puz: Dictionary = sim.state.puzzle
-	var piece: Dictionary = puz.piece
+	var relics_d: Array = []
+	for r: Dictionary in puz.get("relics", []):
+		relics_d.append({
+			"id": r.id,
+			"pos": r.pos,
+			"angle": r.angle,
+			"vel": r.vel,
+			"ang_vel": r.ang_vel,
+			"locked": r.get("locked", false),
+			"push_energy": r.get("push_energy", 0.0),
+			"push_point": r.get("push_point", r.pos),
+		})
+	var slots_d: Array = []
+	for sl: Dictionary in puz.get("slots", []):
+		slots_d.append({"id": sl.id, "hold": sl.hold, "locked": sl.locked})
+	var blooms_d: Array = []
+	for bl: Dictionary in puz.get("blooms", []):
+		blooms_d.append({"id": bl.id, "pos": bl.pos, "charge": bl.charge})
 	var delta := {
 		"kind": "delta",
 		"time": sim.state.time,
@@ -225,14 +242,11 @@ func _broadcast_delta() -> void:
 		"reset_timer": puz.reset_timer,
 		"peak_players": puz.peak_players,
 		"current_peak": current_peak,
-		"piece": {
-			"pos": piece.pos,
-			"angle": piece.angle,
-			"vel": piece.vel,
-			"ang_vel": piece.ang_vel,
-			"push_energy": piece.push_energy,
-			"push_point": piece.push_point,
-		},
+		"relics": relics_d,
+		"slots": slots_d,
+		"gates": puz.get("gates", {}),
+		"blooms": blooms_d,
+		"light_streams": puz.get("light_streams", []),
 		"players": sim.state.players,
 		"segments": sim.state.segments,
 	}
@@ -307,7 +321,20 @@ func _save_state() -> void:
 	if path.is_empty() or not sim.state.has("puzzle"):
 		return
 	var puz: Dictionary = sim.state.puzzle
-	var piece: Dictionary = puz.piece
+	var relics_saved: Array = []
+	for r: Dictionary in puz.get("relics", []):
+		relics_saved.append({
+			"id": r.id,
+			"pos": [r.pos.x, r.pos.y],
+			"angle": float(r.angle),
+			"locked": bool(r.get("locked", false)),
+		})
+	var slots_saved := {}
+	for sl: Dictionary in puz.get("slots", []):
+		slots_saved[sl.id] = bool(sl.get("locked", false))
+	var gates_saved := {}
+	for gid in puz.get("gates", {}):
+		gates_saved[gid] = bool(puz.gates[gid].get("open", false))
 	var snapshot := {
 		"puzzle_id": puzzle_id,
 		"seed": int(puz.seed),
@@ -318,8 +345,9 @@ func _save_state() -> void:
 		"reset_timer": float(puz.reset_timer),
 		"current_peak": current_peak,
 		"history_peaks": history_peaks,
-		"piece_pos": [piece.pos.x, piece.pos.y],
-		"piece_angle": float(piece.angle),
+		"relics": relics_saved,
+		"slots": slots_saved,
+		"gates": gates_saved,
 	}
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f != null:
@@ -353,9 +381,23 @@ func _load_state() -> bool:
 	puz.solved = bool(d.get("solved", false))
 	puz.reset_timer = float(d.get("reset_timer", 0.0))
 	_solved_recorded = puz.solved
-	var ppos: Array = d.get("piece_pos", [])
-	if ppos.size() == 2:
-		puz.piece.pos = Vector2(float(ppos[0]), float(ppos[1]))
-	puz.piece.angle = float(d.get("piece_angle", 0.0))
+	for rs in d.get("relics", []):
+		if rs is Dictionary:
+			var r := Puzzle.find_relic(puz, String(rs.get("id", "")))
+			if not r.is_empty():
+				var rp: Array = rs.get("pos", [])
+				if rp.size() == 2:
+					r.pos = Vector2(float(rp[0]), float(rp[1]))
+				r.angle = float(rs.get("angle", r.angle))
+				r.locked = bool(rs.get("locked", false))
+	var slots_saved: Dictionary = d.get("slots", {})
+	for sl: Dictionary in puz.get("slots", []):
+		if slots_saved.has(sl.id):
+			sl.locked = bool(slots_saved[sl.id])
+	var gates_saved: Dictionary = d.get("gates", {})
+	for gid in gates_saved:
+		if puz.gates.has(gid):
+			puz.gates[gid].open = bool(gates_saved[gid])
+			puz.gates[gid].progress = 1.0 if puz.gates[gid].open else 0.0
 	recorder.begin(data_dir, puz)
 	return true

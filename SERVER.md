@@ -1,6 +1,6 @@
 # Dedicated Cooperative Pond Server
 
-Siphonophore includes a headless Godot dedicated server (`net/server.gd`) that runs a persistent shared T-shape cooperative puzzle pond, assigns balanced **Thruster** and **Flare** roles, adapts puzzle size/mass to rolling peak player counts, and records JSONL replays for end-of-puzzle timelapse videos.
+Siphonophore includes a headless Godot dedicated server (`net/server.gd`) that runs a persistent shared T-shape cooperative puzzle pond, assigns balanced **Surge** and **Flare** roles, adapts puzzle size/mass to rolling peak player counts, and records JSONL replays for end-of-puzzle timelapse videos.
 
 ## Run locally
 

@@ -10,14 +10,14 @@ signal pond_packet_received(packet: Dictionary)
 signal reset_session()
 
 # Bump this for incompatible snapshots, inputs or level changes.
-const BUILD := "siphonophore_5"
+const BUILD := "siphonophore_6"
 const DEFAULT_URL := "ws://127.0.0.1:9080"
 const TIMEOUT_MS := 8000
 const MAX_FRAME := 256 * 1024
 
 var local_id: int = 1
 var role: String = "solo"
-var player_role: String = "thruster"
+var player_role: String = "surge"
 var code: String = ""
 var status: String = ""
 
@@ -159,6 +159,10 @@ static func valid_input(cmd: Dictionary) -> bool:
 	for key in ["press", "target", "flash", "depth", "recall"]:
 		if not cmd.get(key) is int or cmd[key] < -2147483648 or cmd[key] > 2147483647:
 			return false
+	for opt_key in ["link", "respawn"]:
+		if cmd.has(opt_key):
+			if not cmd[opt_key] is int or cmd[opt_key] < -2147483648 or cmd[opt_key] > 2147483647:
+				return false
 	if not cmd.get("down") is bool or not cmd.get("signal_on") is bool:
 		return false
 	if not cmd.get("move") is Vector2 or not cmd.get("aim") is Vector2:

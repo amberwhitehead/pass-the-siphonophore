@@ -49,10 +49,21 @@ class Body:
 
 
 var bodies: Array[Body] = []
+var _bounds_min := Vector2(-1050.0, -720.0)
+var _bounds_max := Vector2(3300.0, 720.0)
+var _use_rocks := true
 
 
 func _build(world: Dictionary, hands: Dictionary) -> void:
 	bodies.clear()
+	if world.has("puzzle") and not world.puzzle.is_empty():
+		_bounds_min = world.puzzle.get("bounds_min", Vector2(-2800.0, -1800.0))
+		_bounds_max = world.puzzle.get("bounds_max", Vector2(2800.0, 1800.0))
+		_use_rocks = false
+	else:
+		_bounds_min = Vector2(-1050.0, -720.0)
+		_bounds_max = Vector2(3300.0, 720.0)
+		_use_rocks = true
 	for p: Dictionary in world.players.values():
 		var anchor := Body.new(p, p, 0)
 		bodies.append(anchor)
@@ -68,10 +79,11 @@ func _build(world: Dictionary, hands: Dictionary) -> void:
 		if not body.head:
 			body.hand = hands.get(body.data.id, {})
 		# Broad-phase margin covers a frame of dragging plus an obstacle contact.
-		for rock: Vector3 in world.rocks:
-			var margin := rock.z + body.radius + 100.0
-			if body.point.distance_squared_to(Vector2(rock.x, rock.y)) < margin * margin:
-				body.rocks.append(rock)
+		if _use_rocks:
+			for rock: Vector3 in world.rocks:
+				var margin := rock.z + body.radius + 100.0
+				if body.point.distance_squared_to(Vector2(rock.x, rock.y)) < margin * margin:
+					body.rocks.append(rock)
 
 
 func _thrust(part: Body, h: float) -> void:
@@ -244,7 +256,10 @@ func _contacts() -> void:
 			b.compression += correction * b.weight
 	for a in bodies:
 		var start := a.point
-		a.point = Habitat.terrain(a.rocks, a.point, a.radius)
+		if _use_rocks:
+			a.point = Habitat.terrain(a.rocks, a.point, a.radius)
+		else:
+			a.point = a.point.clamp(_bounds_min + Vector2(a.radius, a.radius), _bounds_max - Vector2(a.radius, a.radius))
 		a.compression += start - a.point
 
 

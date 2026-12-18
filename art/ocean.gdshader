@@ -12,6 +12,10 @@ uniform vec3 grab;
 uniform float power;
 uniform vec4 pulse; // position, head glow, whistle radius
 uniform vec3 glow_color : source_color;
+uniform vec4 world_bounds = vec4(-1050.0, -720.0, 3300.0, 720.0);
+uniform float modular_bg = 0.0;
+uniform vec4 sun_zones[4];
+uniform int sun_count = 0;
 
 float falloff(vec2 p,float width){return exp2(-dot(p,p)/(width*width));}
 float hash(vec2 p){
@@ -46,26 +50,43 @@ void fragment(){
 	float shafts=textureLod(tissue,vec2(path*1.86+t*.021,t*.043),2.8).r;
 	shafts+=.52*textureLod(tissue,vec2(path*6.41-t*.074,.18+t*.034),2.3).r;
 	float sky=clamp(1.05-1.2*(uv.y+.5),0.,1.);
-	vec3 col=mix(vec3(.001,.018,.039),vec3(.015,.225,.281),cloud*cloud*1.37);
-	col+=vec3(.007,.13,.154)*pow(shafts,2.)*sky*(.71+.45*focus);
-	col+=vec3(.004,.105,.124)*falloff(uv-vec2(-.18,-.27),.305);
-	col+=vec3(.014,.012,.064)*granule.r;
+	float sun_mask = 1.0;
+	if (modular_bg > 0.5) {
+		sun_mask = 0.0;
+		for (int i = 0; i < 4; i++) {
+			if (i >= sun_count) break;
+			vec4 sz = sun_zones[i];
+			float sd = length(w - sz.xy) / max(sz.z, 1.0);
+			sun_mask = max(sun_mask, (1.0 - smoothstep(0.35, 1.25, sd)) * sz.w);
+		}
+	}
+	vec3 col=mix(vec3(.001,.018,.039),vec3(.015,.225,.281),cloud*cloud*(modular_bg > 0.5 ? .58 : 1.37));
+	col+=vec3(.007,.13,.154)*pow(shafts,2.)*(modular_bg > 0.5 ? (0.45 + 0.85 * sky) : sky)*(.71+.45*focus)*sun_mask;
+	col+=vec3(.004,.105,.124)*falloff(uv-vec2(-.18,-.27),.305)*(modular_bg > 0.5 ? (0.18 + 0.82 * sun_mask) : 1.0);
+	col+=vec3(.014,.012,.064)*granule.r*(modular_bg > 0.5 ? 0.55 : 1.0);
 	col*=.66+.34*focus;
 	vec2 caustic=texture(tissue,st*.76+.015*t).rg-.46;
 	st+=caustic*.005+vec2(sin(w.y*.009+t*.92),cos(w.x*.01+t*.7))*.0024;
-	vec3 distant=textureLod(reef,st*vec2(-.92,.97)+vec2(.37,-.052)+center*.000115,3.45).rgb;
-	col+=distant*vec3(.15,.31,.42);
-	float resolve=smoothstep(450.,1040.,span.x);
-	vec3 garden=textureLod(reef,st,clamp(.14+focus*.57,0.,3.)*resolve).rgb;
-	float visibility=(1.11-.23*focus)*(.51+cloud*.68+.46*shafts);
-	col=col*(1.-garden.g*.72)+garden*visibility;
-	// A nearer bed of fronds has its own parallax and slower current.
-	vec2 sway=vec2(sin(drift.y*.014+t*1.7),cos(drift.x*.008-t*1.43));
-	vec2 layer=.019*(drift-center)+sway*4.8+caustic*3.;
-	vec2 sheet=(drift+layer+vec2(1060.,630.))/vec2(2048.,1260.);
-	col+=textureLod(plankton,sheet,(.14+.41*focus)*resolve).rgb*(.54-.07*focus);
+	if (modular_bg < 0.5) {
+		vec3 distant=textureLod(reef,st*vec2(-.92,.97)+vec2(.37,-.052)+center*.000115,3.45).rgb;
+		col+=distant*vec3(.15,.31,.42);
+		float resolve=smoothstep(450.,1040.,span.x);
+		vec3 garden=textureLod(reef,st,clamp(.14+focus*.57,0.,3.)*resolve).rgb;
+		float visibility=(1.11-.23*focus)*(.51+cloud*.68+.46*shafts);
+		col=col*(1.-garden.g*.72)+garden*visibility;
+		// A nearer bed of fronds has its own parallax and slower current.
+		vec2 sway=vec2(sin(drift.y*.014+t*1.7),cos(drift.x*.008-t*1.43));
+		vec2 layer=.019*(drift-center)+sway*4.8+caustic*3.;
+		vec2 sheet=(drift+layer+vec2(1060.,630.))/vec2(2048.,1260.);
+		col+=textureLod(plankton,sheet,(.14+.41*focus)*resolve).rgb*(.54-.07*focus);
+	} else {
+		// Deep dark abyssal water column; modular parallax reef & plankton props layer above.
+		col *= 0.44 + 0.56 * sun_mask;
+	}
 	col+=vec3(.21,.29,.32)*foam.b*foam.b*granule.r*.23;
-	float limit=max(abs(w.y)-720.,abs(w.x-1125.)-2175.);
+	vec2 b_mid = (world_bounds.xy + world_bounds.zw) * 0.5;
+	vec2 b_half = (world_bounds.zw - world_bounds.xy) * 0.5;
+	float limit=max(abs(w.y-b_mid.y)-b_half.y,abs(w.x-b_mid.x)-b_half.x);
 	col*=1.-.94*smoothstep(-103.,76.,limit+42.*sin(p.x*51.+cloud));
 	vec2 eye=drift-pulse.xy;
 	vec2 light=drift-lamp;

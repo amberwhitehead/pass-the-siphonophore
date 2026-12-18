@@ -53,22 +53,27 @@ func _initialize() -> void:
 	_check(server.player_count() == 6, "Expected 6 connected players, got %d" % server.player_count())
 	_check(server.current_peak == 6, "Expected current_peak == 6, got %d" % server.current_peak)
 
-	var thrusters := 0
+	var surges := 0
 	var flares := 0
+	var siphons := 0
 	for c in clients:
 		_check(c.role == "pond", "Client should be in pond role, got %s" % c.role)
 		if c.player_role == "flare":
 			flares += 1
+		elif c.player_role == "siphon":
+			siphons += 1
 		else:
-			thrusters += 1
-	_check(thrusters == 4 and flares == 2, "Expected 4 thrusters + 2 flares, got %d/%d" % [thrusters, flares])
+			surges += 1
+	_check(surges == 3 and flares == 2 and siphons == 1, "Expected 3 surges + 2 flares + 1 siphon, got %d/%d/%d" % [surges, flares, siphons])
 
-	# Move all thrusters near the T-shape and push right while flashing.
-	var start_x: float = server.sim.state.puzzle.piece.pos.x
+	# Move all surges near the Grand Relic and push right while flashing.
+	var grand: Dictionary = server.sim.state.puzzle.piece
+	grand.angle = 0.0
+	var start_x: float = grand.pos.x
 	for id in server.sim.state.players:
 		var p: Dictionary = server.sim.state.players[id]
-		if p.role == "thruster":
-			p.pos = server.sim.state.puzzle.piece.pos + Vector2(-90.0, 0.0)
+		if p.role == "surge":
+			p.pos = grand.pos + Vector2(-90.0, 0.0)
 
 	var cmd := {
 		"move": Vector2.RIGHT,
@@ -103,9 +108,10 @@ func _initialize() -> void:
 		OS.delay_msec(1)
 	_check(server.player_count() == 5, "Expected 5 players after disconnect, got %d" % server.player_count())
 
-	# Trigger puzzle solve and advance past reset_timer so puzzle rotates and replay finalizes.
+	# Trigger puzzle solve by seating Grand Relic in Central Grand Socket (pos + angle).
 	var puz: Dictionary = server.sim.state.puzzle
-	puz.piece.pos = puz.goal.pos
+	puz.piece.pos = puz.slots[0].pos
+	puz.piece.angle = puz.slots[0].angle
 	puz.piece.vel = Vector2.ZERO
 	for _t in 100:
 		server.step_tick(1.0 / 60.0)

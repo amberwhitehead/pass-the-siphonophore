@@ -83,7 +83,9 @@ func _reset():
 		"signal_on": false,
 		"flash": 0,
 		"depth": 0,
-		"recall": 0
+		"recall": 0,
+		"link": 0,
+		"respawn": 0,
 	}
 	incoming = {}
 	incoming_age = 0.0
@@ -114,6 +116,8 @@ func _receive_pond(pkt: Dictionary):
 				"depth": control.depth if id == session.local_id else 0,
 				"flash": control.flash if id == session.local_id else 0,
 				"recall": control.recall if id == session.local_id else 0,
+				"link": control.link if id == session.local_id else 0,
+				"respawn": control.respawn if id == session.local_id else 0,
 			}
 		incoming = s.duplicate(true)
 		incoming_age = 0.0
@@ -134,14 +138,31 @@ func _receive_pond(pkt: Dictionary):
 		puz.solve_hold = pkt.solve_hold
 		puz.reset_timer = pkt.reset_timer
 		puz.peak_players = pkt.peak_players
-		var piece: Dictionary = puz.piece
-		var np: Dictionary = pkt.piece
-		piece.pos = np.pos
-		piece.angle = np.angle
-		piece.vel = np.vel
-		piece.ang_vel = np.ang_vel
-		piece.push_energy = np.push_energy
-		piece.push_point = np.push_point
+		puz.gates = pkt.get("gates", puz.gates)
+		puz.light_streams = pkt.get("light_streams", [])
+		for rd: Dictionary in pkt.get("relics", []):
+			for r: Dictionary in puz.relics:
+				if r.id == rd.id:
+					r.pos = rd.pos
+					r.angle = rd.angle
+					r.vel = rd.vel
+					r.ang_vel = rd.ang_vel
+					r.locked = rd.locked
+					r.push_energy = rd.push_energy
+					r.push_point = rd.push_point
+					break
+		for sd: Dictionary in pkt.get("slots", []):
+			for sl: Dictionary in puz.slots:
+				if sl.id == sd.id:
+					sl.hold = sd.hold
+					sl.locked = sd.locked
+					break
+		for bd: Dictionary in pkt.get("blooms", []):
+			for bl: Dictionary in puz.blooms:
+				if bl.id == bd.id:
+					bl.pos = bd.pos
+					bl.charge = bd.charge
+					break
 		incoming_age = 0.0
 
 
@@ -176,7 +197,13 @@ func _smooth_guest(dt: float, predicted_local: bool = false):
 				elif err > 4.0:
 					cur.pos = cur.pos.lerp(auth_pos, local_w)
 					cur.vel = cur.vel.lerp(next.vel, 1.0 - exp(-dt * 6.0))
-				cur.role = next.get("role", cur.get("role", "thruster"))
+				cur.role = next.get("role", cur.get("role", "surge"))
+				cur.light = lerpf(float(cur.get("light", 100.0)), float(next.get("light", 100.0)), local_w)
+				cur.max_light = next.get("max_light", cur.get("max_light", 100.0))
+				cur.dormant = next.get("dormant", false)
+				cur.link_kind = next.get("link_kind", "")
+				cur.link_target = next.get("link_target", null)
+				cur.link_local = next.get("link_local", Vector2.ZERO)
 				cur.tail = next.tail.duplicate()
 				cur.held = next.held
 				cur.z = next.z
@@ -203,18 +230,32 @@ func _smooth_guest(dt: float, predicted_local: bool = false):
 		sp.solve_hold = ip.solve_hold
 		sp.reset_timer = ip.reset_timer
 		sp.peak_players = ip.peak_players
-		var target_p: Vector2 = ip.piece.pos + ip.piece.vel * lead
-		var target_a: float = wrapf(ip.piece.angle + ip.piece.ang_vel * lead, -PI, PI)
-		if sp.piece.pos.distance_to(target_p) > 320.0:
-			sp.piece.pos = target_p
-			sp.piece.angle = target_a
-		else:
-			sp.piece.pos = sp.piece.pos.lerp(target_p, pw)
-			sp.piece.angle = lerp_angle(sp.piece.angle, target_a, pw)
-		sp.piece.vel = sp.piece.vel.lerp(ip.piece.vel, pw)
-		sp.piece.ang_vel = lerpf(sp.piece.ang_vel, ip.piece.ang_vel, pw)
-		sp.piece.push_energy = lerpf(sp.piece.get("push_energy", 0.0), ip.piece.get("push_energy", 0.0), pw)
-		sp.piece.push_point = ip.piece.get("push_point", sp.piece.pos)
+		sp.gates = ip.gates.duplicate(true)
+		sp.light_streams = ip.get("light_streams", [])
+		for i in mini(sp.relics.size(), ip.relics.size()):
+			var sr: Dictionary = sp.relics[i]
+			var ir: Dictionary = ip.relics[i]
+			sr.locked = ir.locked
+			var target_p: Vector2 = ir.pos + ir.vel * lead
+			var target_a: float = wrapf(float(ir.angle) + float(ir.ang_vel) * lead, -PI, PI)
+			if sr.pos.distance_to(target_p) > 320.0:
+				sr.pos = target_p
+				sr.angle = target_a
+			else:
+				sr.pos = sr.pos.lerp(target_p, pw)
+				sr.angle = lerp_angle(float(sr.angle), target_a, pw)
+			sr.vel = sr.vel.lerp(ir.vel, pw)
+			sr.ang_vel = lerpf(float(sr.ang_vel), float(ir.ang_vel), pw)
+			sr.push_energy = lerpf(float(sr.get("push_energy", 0.0)), float(ir.get("push_energy", 0.0)), pw)
+			sr.push_point = ir.get("push_point", sr.pos)
+		for i in mini(sp.slots.size(), ip.slots.size()):
+			sp.slots[i].hold = ip.slots[i].hold
+			sp.slots[i].locked = ip.slots[i].locked
+		for i in mini(sp.blooms.size(), ip.blooms.size()):
+			sp.blooms[i].pos = sp.blooms[i].pos.lerp(ip.blooms[i].pos, pw)
+			sp.blooms[i].charge = lerpf(float(sp.blooms[i].charge), float(ip.blooms[i].charge), pw)
+		if not sp.relics.is_empty():
+			sp.piece = sp.relics[0]
 	for key in incoming:
 		if key not in ["players", "segments", "puzzle"]:
 			s[key] = incoming[key]
@@ -263,10 +304,19 @@ func _input(e: InputEvent):
 		match e.keycode:
 			KEY_F3:
 				view.puzzle_view.debug_shapes = not view.puzzle_view.debug_shapes
+			KEY_E:
+				control.link += 1
+			KEY_BACKSPACE:
+				control.respawn += 1
 			KEY_TAB:
 				if session.role == "solo" and sim.state.players.has(1):
 					var p: Dictionary = sim.state.players[1]
-					p.role = "flare" if p.get("role", "thruster") == "thruster" else "thruster"
+					var cur_r: String = p.get("role", "surge")
+					var next_r := "flare" if cur_r == "surge" else ("siphon" if cur_r == "flare" else "surge")
+					p.role = next_r
+					p.max_light = Pond.Puzzle.max_light_for(next_r)
+					p.light = p.max_light
+					p.dormant = false
 			KEY_R:
 				control.recall += 1
 			KEY_SPACE:

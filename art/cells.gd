@@ -250,8 +250,7 @@ func _submit(chain: Array[Cell]):
 				var region := prev.intersection(required)
 				patch = patch.merge(region) if patch.has_area() else region
 		if patch.has_area():
-			capture.copy_mode = BackBufferCopy.COPY_MODE_RECT
-			capture.rect = patch.grow(3.)
+			capture.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
 		else:
 			capture.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
 	dirty.append(visible_bounds)
@@ -292,8 +291,15 @@ func _plane(plane: int):
 		var p: Dictionary = s.players[id]
 		if p.z != plane:
 			continue
-		var is_flare: bool = p.get("role", "thruster") == "flare"
-		var tint: Color = view.FLARE_TINT if (s.has("puzzle") and is_flare) else view.PALETTE[(id - 1) % 6]
+		var role: String = p.get("role", "surge")
+		var tint: Color = view.PALETTE[(id - 1) % 6]
+		if s.has("puzzle"):
+			if role == "flare":
+				tint = view.FLARE_TINT
+			elif role == "siphon":
+				tint = view.SIPHON_TINT
+			if p.get("dormant", false):
+				tint = tint.darkened(0.65)
 		var last := _cell(id, p, 0, tint)
 		var group: Array[Cell] = [last]
 		for i in p.tail:

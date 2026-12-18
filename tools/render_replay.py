@@ -19,12 +19,18 @@ HEIGHT = 720
 BG_COLOR = (4, 18, 34)
 WALL_FILL = (15, 42, 66)
 WALL_RIM = (62, 168, 190)
-PIECE_FILL = (212, 123, 66)
+GATE_FILL = (46, 84, 118)
+GATE_RIM = (157, 107, 255)
+PIECE_GRAND = (212, 123, 66)
+PIECE_SUB = (60, 179, 166)
 PIECE_CORE = (255, 207, 125)
 GOAL_IDLE = (62, 232, 210)
 GOAL_SOLVED = (255, 214, 107)
-THRUSTER_COL = (48, 232, 224)
+SURGE_COL = (48, 232, 224)
 FLARE_COL = (255, 214, 102)
+SIPHON_COL = (94, 255, 168)
+SUN_COL = (124, 242, 232)
+VENT_COL = (255, 174, 66)
 TEXT_COL = (232, 250, 255)
 
 
@@ -55,7 +61,7 @@ def make_projector(bounds):
     max_x, max_y = bounds[1]
     world_w = max_x - min_x
     world_h = max_y - min_y
-    pad = 44.0
+    pad = 40.0
     scale = min((WIDTH - 2 * pad) / world_w, (HEIGHT - 2 * pad) / world_h)
     ox = (WIDTH - world_w * scale) * 0.5 - min_x * scale
     oy = (HEIGHT - world_h * scale) * 0.5 - min_y * scale
@@ -83,40 +89,68 @@ def draw_static_layer(header, proj, scale):
     img = Image.new("RGB", (WIDTH, HEIGHT), BG_COLOR)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # Subtle ocean vignette grid
     min_x, min_y = header["bounds"][0]
     max_x, max_y = header["bounds"][1]
     tl = proj(min_x, min_y)
     br = proj(max_x, max_y)
     draw.rectangle([tl[0], tl[1], br[0], br[1]], fill=(6, 24, 44, 255), outline=(36, 98, 122, 120), width=2)
 
-    # Goal ring
-    gx, gy, gr = header["goal"]
-    gsx, gsy = proj(gx, gy)
-    grs = gr * scale
-    draw.ellipse([gsx - grs, gsy - grs, gsx + grs, gsy + grs], fill=(*GOAL_IDLE, 28), outline=(*GOAL_IDLE, 185), width=3)
-    draw.ellipse([gsx - grs * 0.65, gsy - grs * 0.65, gsx + grs * 0.65, gsy + grs * 0.65], outline=(*GOAL_IDLE, 110), width=2)
+    # Light sources (Sunlit Shallows & Abyssal Vents)
+    for ls in header.get("light_sources", []):
+        kind, lx, ly, lr = ls
+        sx, sy = proj(lx, ly)
+        rs = lr * scale
+        col = SUN_COL if kind == "sunlight" else VENT_COL
+        draw.ellipse([sx - rs, sy - rs, sx + rs, sy + rs], fill=(*col, 24), outline=(*col, 95), width=2)
 
-    # Reef baffle walls
-    wr = float(header.get("wall_radius", 28.0)) * scale
-    for ax, ay, bx, by in header.get("walls", []):
-        p1 = proj(ax, ay)
-        p2 = proj(bx, by)
+    # Carved stone slots
+    relics_by_id = {r["id"]: r for r in header.get("relics", [])}
+    for sl in header.get("slots", []):
+        rm = relics_by_id.get(sl["relic_id"])
+        if not rm:
+            continue
+        sx0, sy0 = sl["pos"]
+        ang = float(sl["angle"])
+        ca, sa = math.cos(ang), math.sin(ang)
+        cap_r = (float(rm["radius"]) + 6.0) * scale
+        rim_col = (*GOAL_SOLVED, 180) if sl.get("is_grand") else (*GOAL_IDLE, 165)
+        for ax, ay, bx, by in rm["capsules"]:
+            p1 = proj(sx0 + ax * ca - ay * sa, sy0 + ax * sa + ay * ca)
+            p2 = proj(sx0 + bx * ca - by * sa, sy0 + bx * sa + by * ca)
+            draw_capsule(draw, p1[0], p1[1], p2[0], p2[1], cap_r, (4, 14, 26, 220), rim_col)
+
+    # Permanent reef walls
+    wr = float(header.get("wall_radius", 32.0)) * scale
+    for w in header.get("walls", []):
+        gate = w[4] if len(w) >= 5 else ""
+        if gate:
+            continue
+        p1, p2 = proj(w[0], w[1]), proj(w[2], w[3])
         draw_capsule(draw, p1[0], p1[1], p2[0], p2[1], wr, WALL_FILL, WALL_RIM)
 
     return img
+
+
+def role_color(role_int: int):
+    if role_int == 1:
+        return FLARE_COL
+    if role_int == 2:
+        return SIPHON_COL
+    return SURGE_COL
 
 
 def render_frame(base_img, header, frame, trails, proj, scale, font, solved_now: bool):
     img = base_img.copy()
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # Solved goal highlight
-    if solved_now:
-        gx, gy, gr = header["goal"]
-        gsx, gsy = proj(gx, gy)
-        grs = gr * scale
-        draw.ellipse([gsx - grs, gsy - grs, gsx + grs, gsy + grs], fill=(*GOAL_SOLVED, 72), outline=(*GOAL_SOLVED, 245), width=4)
+    # Closed retractable gates
+    open_gates = set(frame.get("open_gates", []))
+    wr = float(header.get("wall_radius", 32.0)) * scale
+    for w in header.get("walls", []):
+        gate = w[4] if len(w) >= 5 else ""
+        if gate and gate not in open_gates:
+            p1, p2 = proj(w[0], w[1]), proj(w[2], w[3])
+            draw_capsule(draw, p1[0], p1[1], p2[0], p2[1], wr, GATE_FILL, GATE_RIM)
 
     # Fading player trails
     for pid, pts in trails.items():
@@ -126,44 +160,47 @@ def render_frame(base_img, header, frame, trails, proj, scale, font, solved_now:
             x0, y0, role = pts[idx - 1]
             x1, y1, _ = pts[idx]
             alpha = int(120 * (idx / len(pts)))
-            col = FLARE_COL if role == 1 else THRUSTER_COL
+            col = role_color(role)
             draw.line([proj(x0, y0), proj(x1, y1)], fill=(*col, alpha), width=2)
 
-    # T-shape piece (smooth capsules)
-    px, py, ang, push_e = frame["piece"]
-    ca, sa = math.cos(ang), math.sin(ang)
-    if "capsules" in header:
+    # Multi-relics (or legacy single piece)
+    relics_by_id = {r["id"]: r for r in header.get("relics", [])}
+    if "relics" in frame:
+        for r_item in frame["relics"]:
+            rid, px, py, ang, locked = r_item
+            rm = relics_by_id.get(rid)
+            if not rm:
+                continue
+            ca, sa = math.cos(ang), math.sin(ang)
+            cap_r = float(rm["radius"]) * scale
+            fill = GOAL_SOLVED if locked else (PIECE_GRAND if rm.get("is_grand") else PIECE_SUB)
+            for ax, ay, bx, by in rm["capsules"]:
+                p1 = proj(px + ax * ca - ay * sa, py + ax * sa + ay * ca)
+                p2 = proj(px + bx * ca - by * sa, py + bx * sa + by * ca)
+                draw_capsule(draw, p1[0], p1[1], p2[0], p2[1], cap_r, (*fill, 232), (*PIECE_CORE, 200))
+    elif "piece" in frame and "capsules" in header:
+        px, py, ang, _pe = frame["piece"]
+        ca, sa = math.cos(ang), math.sin(ang)
         cap_r = float(header.get("capsule_radius", 30.0)) * scale
         for ax, ay, bx, by in header["capsules"]:
-            wax, way = px + ax * ca - ay * sa, py + ax * sa + ay * ca
-            wbx, wby = px + bx * ca - by * sa, py + bx * sa + by * ca
-            p1, p2 = proj(wax, way), proj(wbx, wby)
-            draw_capsule(draw, p1[0], p1[1], p2[0], p2[1], cap_r, (*PIECE_FILL, 230), (*PIECE_CORE, 200))
-    else:
-        for lx, ly, lr in header.get("parts", []):
-            wx = px + lx * ca - ly * sa
-            wy = py + lx * sa + ly * ca
-            sx, sy = proj(wx, wy)
-            rs = lr * scale
-            draw.ellipse([sx - rs * 1.25, sy - rs * 1.25, sx + rs * 1.25, sy + rs * 1.25], fill=(*PIECE_FILL, 48))
-            draw.ellipse([sx - rs, sy - rs, sx + rs, sy + rs], fill=(*PIECE_FILL, 230), outline=(*PIECE_CORE, 200), width=2)
-            draw.ellipse([sx - rs * 0.45, sy - rs * 0.45, sx + rs * 0.45, sy + rs * 0.45], fill=(*PIECE_CORE, 175))
+            p1 = proj(px + ax * ca - ay * sa, py + ax * sa + ay * ca)
+            p2 = proj(px + bx * ca - by * sa, py + bx * sa + by * ca)
+            draw_capsule(draw, p1[0], p1[1], p2[0], p2[1], cap_r, (*PIECE_GRAND, 230), (*PIECE_CORE, 200))
 
     # Active players & pings
     for pl in frame.get("players", []):
         pid, x, y, role, glow, pinging = pl
         sx, sy = proj(x, y)
-        col = FLARE_COL if role == 1 else THRUSTER_COL
-        r_body = max(4.0, (12.0 if role == 1 else 9.0) * scale * 2.5)
+        col = role_color(role)
+        r_body = max(3.5, (11.0 if role == 1 else 8.5) * scale * 2.5)
         if glow > 0.1 or pinging:
-            r_glow = r_body * (3.2 if role == 1 else 2.2)
+            r_glow = r_body * (3.0 if role == 1 else 2.2)
             draw.ellipse([sx - r_glow, sy - r_glow, sx + r_glow, sy + r_glow], fill=(*col, int(55 + 60 * glow)))
         if pinging:
-            r_ring = r_body * (5.0 if role == 1 else 3.0)
+            r_ring = r_body * (4.8 if role == 1 else 3.0)
             draw.ellipse([sx - r_ring, sy - r_ring, sx + r_ring, sy + r_ring], outline=(*col, 195), width=2)
         draw.ellipse([sx - r_body, sy - r_body, sx + r_body, sy + r_body], fill=(*col, 240))
 
-    # Minimal HUD overlay
     t = float(frame.get("t", 0.0))
     mins, secs = int(t) // 60, int(t) % 60
     pid = header.get("puzzle_id", 1)
@@ -193,7 +230,6 @@ def main():
     base_img = draw_static_layer(header, proj, scale)
     font = ImageFont.load_default()
 
-    # Subsample frames to stay within max_seconds at target fps.
     max_frames = max(1, int(args.fps * args.max_seconds))
     stride = max(1, math.ceil(len(frames) / max_frames))
     selected = frames[::stride]
@@ -205,7 +241,6 @@ def main():
 
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        # Fallback: save final summary PNG if ffmpeg is not installed.
         trails = {}
         for fr in selected:
             for pid, x, y, role, _g, _p in fr.get("players", []):
@@ -218,18 +253,10 @@ def main():
         return
 
     cmd = [
-        ffmpeg,
-        "-y",
-        "-f", "rawvideo",
-        "-vcodec", "rawvideo",
-        "-pix_fmt", "rgb24",
-        "-s", f"{WIDTH}x{HEIGHT}",
-        "-r", str(args.fps),
-        "-i", "-",
-        "-an",
-        "-vcodec", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
+        ffmpeg, "-y",
+        "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{WIDTH}x{HEIGHT}", "-r", str(args.fps), "-i", "-",
+        "-an", "-vcodec", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         str(args.out),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -243,7 +270,6 @@ def main():
             is_last = idx == len(selected) - 1
             im = render_frame(base_img, header, fr, trails, proj, scale, font, solved and is_last)
             proc.stdin.write(im.tobytes())
-        # Hold final frame briefly so viewers see the finish.
         if selected:
             last_bytes = render_frame(base_img, header, selected[-1], trails, proj, scale, font, solved).tobytes()
             for _ in range(args.fps):

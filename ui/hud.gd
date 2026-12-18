@@ -4,6 +4,8 @@ const BASE = preload("res://fonts/Manrope.ttf")
 const ICE = Color("edfdff")
 const MINT = Color("6df7e6")
 const GOLD = Color("ffd66b")
+const EMERALD = Color("5effa8")
+const CORAL = Color("ff7676")
 const FAINT = Color("b6d3e1")
 const GLASS = Color("021326ad")
 const HAIR = Color("b1fafa28")
@@ -196,20 +198,20 @@ func show_panel(which: String):
 		guide_depth.size.x = 159
 		guide_depth.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		var actions = [
-			["W A S D", "Swim. Push the relic into the glowing ring."],
+			["W A S D", "Swim. Push or pull relics into matching carved slots."],
 			["Space", "Tap to ping. Hold to glow and signal allies."],
-			["Thruster", "Strong push, tight vision. Follow Flare pings."],
-			["Flare", "Wide view of the pond, weak push. Guide the swarm."],
-			["Click / Drag", "Toggle or carry loose Lantern and Echo cells."],
-			["R", "Whistle back nearby, inactive segments."],
-			["Shift", "Hold to watch your cells up close."]
+			["E", "Link to a relic or swimmer (or switch role in hub)."],
+			["Surge", "Strong push & pull, tight vision, high light burn."],
+			["Flare", "Wide view of the cavern, bright pings to guide allies."],
+			["Siphon", "Large light tank. Harvest sun/blooms/vents & refuel."],
+			["Backspace", "Bud back at the Central Sanctuary if dormant."]
 		]
 		for i in actions.size():
 			_label(Vector2(41, 106 + i * 39), actions[i][0], 18, MINT, true)
 			_label(Vector2(171, 106 + i * 39), actions[i][1], 17)
 		_label(
 			Vector2(41, 389),
-			"Solo tip: press Tab to switch between Thruster and Flare." if game.session.role == "solo" else "Work together: rotate the relic to fit through the reef gates.",
+			"Bring the Grand Relic to the Central Sanctuary socket to win.",
 			16,
 			FAINT
 		)
@@ -318,27 +320,84 @@ func _draw():
 func _draw_puzzle_hud(s: Dictionary):
 	var puz: Dictionary = s.puzzle
 	var me: Dictionary = s.players.get(game.session.local_id, {})
-	var is_flare: bool = me.get("role", "thruster") == "flare"
-	var accent: Color = GOLD if is_flare else MINT
-	var role_name := "FLARE" if is_flare else "THRUSTER"
-	var role_hint := "Wide vision · Space to guide" if is_flare else "Strong push · Follow Flare pings"
+	var role: String = me.get("role", "surge")
+	var accent: Color = GOLD if role == "flare" else (EMERALD if role == "siphon" else MINT)
+	var role_name := role.to_upper()
+	var dormant: bool = me.get("dormant", false)
+	var light_val: float = float(me.get("light", 100.0))
+	var max_l: float = maxf(1.0, float(me.get("max_light", 100.0)))
+	var light_frac := clampf(light_val / max_l, 0.0, 1.0)
+
+	var open_gates := 0
+	var total_gates := 0
+	for g: Dictionary in puz.get("gates", {}).values():
+		total_gates += 1
+		if g.get("open", false):
+			open_gates += 1
 
 	var remaining := maxf(0.0, float(puz.duration) - float(puz.elapsed))
 	var mins := int(remaining) / 60
 	var secs := int(remaining) % 60
-	var meta := "Puzzle #%d  ·  %d online  ·  %02d:%02d" % [int(puz.id), s.players.size(), mins, secs]
+	var meta := "Puzzle #%d  ·  %d online  ·  Gates %d/%d  ·  %02d:%02d" % [
+		int(puz.id), s.players.size(), open_gates, total_gates, mins, secs
+	]
 
-	var box_rect := Rect2(26, 26, 332, 74)
+	var prompt := "E to link (rope/cable) · Space to ping"
+	if dormant:
+		prompt = "DORMANT · Wait for Siphon or press Backspace"
+	elif not String(me.get("link_kind", "")).is_empty():
+		prompt = "LINKED · Press E to detach"
+	elif puz.has("hub") and me.has("pos") and me.pos.distance_to(puz.hub.pos) <= float(puz.hub.radius):
+		for bud: Dictionary in puz.get("role_buds", []):
+			if me.pos.distance_to(bud.pos) <= float(bud.radius) + 42.0:
+				prompt = "Press E to become %s" % String(bud.role).to_upper()
+				break
+
+	var box_rect := Rect2(26, 24, 396, 108)
 	draw_style_box(_box(GLASS, HAIR, 18), box_rect)
-	draw_circle(Vector2(48, 50), 6.0, accent, true, -1.0, true)
-	draw_string(bold, Vector2(64, 56), role_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, accent)
-	draw_string(medium, Vector2(160, 56), role_hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, FAINT)
-	draw_string(medium, Vector2(42, 84), meta, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ICE)
+	draw_circle(Vector2(48, 48), 6.0, CORAL if dormant else accent, true, -1.0, true)
+	draw_string(bold, Vector2(64, 54), role_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, CORAL if dormant else accent)
+	draw_string(medium, Vector2(166, 54), "Light %d/%d" % [int(round(light_val)), int(round(max_l))], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, FAINT)
+
+	# Light energy bar
+	var bar_bg := Rect2(42, 66, 360, 8)
+	draw_rect(bar_bg, Color("061c2e"), true)
+	var bar_col := CORAL if (dormant or light_frac < 0.22) else (GOLD if light_frac < 0.45 else accent)
+	draw_rect(Rect2(42, 66, 360.0 * light_frac, 8), bar_col, true)
+
+	draw_string(medium, Vector2(42, 95), prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, CORAL if dormant else ICE)
+	draw_string(medium, Vector2(42, 118), meta, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, FAINT)
+
+	# Draw subtle role shrine labels & glowing "Press E to change role" prompt when over/hovering a shrine.
+	if puz.has("hub") and me.has("pos") and me.pos.distance_to(puz.hub.pos) <= float(puz.hub.radius) + 260.0:
+		var pointer_w: Vector2 = game.view.world(get_viewport().get_mouse_position())
+		for bud: Dictionary in puz.get("role_buds", []):
+			var bs: Vector2 = game.view.screen(bud.pos)
+			var bcol: Color = GOLD if bud.role == "flare" else (EMERALD if bud.role == "siphon" else MINT)
+			var near_player: bool = me.pos.distance_to(bud.pos) <= float(bud.radius) + 46.0
+			var mouse_over: bool = pointer_w.distance_to(bud.pos) <= float(bud.radius) + 32.0
+			var label_y: float = bs.y + float(bud.radius) * float(game.view.zoom) * 0.92 + 16.0
+			draw_string(bold, Vector2(bs.x - 60, label_y), String(bud.role).to_upper(), HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color(bcol, 0.92))
+			if near_player or mouse_over:
+				var lore := {
+					"surge": "The muscle in the dark — move stone, follow the flare.",
+					"flare": "The eyes of the deep — see the whole reef, call them home.",
+					"siphon": "The pulse that feeds — gather the glow, keep the colony alive.",
+				}
+				var poetic: String = lore.get(String(bud.role), "")
+				var prompt_txt := "Press E to change role"
+				var py: float = bs.y - float(bud.radius) * float(game.view.zoom) * 1.05 - 14.0
+				if not poetic.is_empty():
+					draw_string(medium, Vector2(bs.x - 240, py - 24.0), poetic, HORIZONTAL_ALIGNMENT_CENTER, 480, 14, Color(bcol, 0.92))
+				# Soft bioluminescent text glow (multi-offset translucent halo + crisp core)
+				for ofs in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
+					draw_string(bold, Vector2(bs.x - 130, py) + ofs, prompt_txt, HORIZONTAL_ALIGNMENT_CENTER, 260, 15, Color(bcol, 0.35))
+				draw_string(bold, Vector2(bs.x - 130, py), prompt_txt, HORIZONTAL_ALIGNMENT_CENTER, 260, 15, ICE)
 
 	if puz.get("solved", false):
-		var banner := Rect2(size.x * 0.5 - 220.0, 28.0, 440.0, 62.0)
+		var banner := Rect2(size.x * 0.5 - 230.0, 28.0, 460.0, 62.0)
 		draw_style_box(_box(Color("0a2834e0"), GOLD, 22), banner)
-		var title := "PUZZLE #%d SOLVED!" % int(puz.id)
-		var sub := "Next puzzle in %ds" % ceili(float(puz.get("reset_timer", 0.0)))
-		draw_string(bold, Vector2(banner.position.x, 56), title, HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 20, GOLD)
+		var title := "GRAND RELIC SEATED — PUZZLE #%d SOLVED!" % int(puz.id)
+		var sub := "Next expedition in %ds" % ceili(float(puz.get("reset_timer", 0.0)))
+		draw_string(bold, Vector2(banner.position.x, 56), title, HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 18, GOLD)
 		draw_string(medium, Vector2(banner.position.x, 78), sub, HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 14, ICE)
